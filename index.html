@@ -2145,9 +2145,9 @@
                             <span class="text-xs font-bold text-slate-300 uppercase tracking-widest">Parallel calls</span>
                             <span class="text-sm font-bold text-white"><span id="parallelCount">1</span> line<span id="parallelPlural"></span></span>
                         </div>
-                        <input id="parallelSlider" type="range" min="1" max="7" step="1" value="1" class="w-full accent-amber-400 cursor-pointer" oninput="updateParallelPricing()">
+                        <input id="parallelSlider" type="range" min="1" max="11" step="1" value="1" class="w-full accent-amber-400 cursor-pointer" oninput="updateParallelPricing()">
                         <div class="flex justify-between text-[10px] text-slate-500 mt-1">
-                            <span>1</span><span>4</span><span>7</span>
+                            <span>1</span><span>6</span><span>11</span>
                         </div>
                         <p class="mt-2 text-[11px] text-slate-400">Each additional concurrent line is billed at the same price.</p>
                         <div id="enterpriseNote" class="hidden mt-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
@@ -2263,10 +2263,10 @@
             if (countEl) countEl.innerText = totalLines;
             if (pluralEl) pluralEl.innerText = totalLines > 1 ? 's' : '';
 
-            if (totalLines > 7) {
+            if (totalLines >= 9) {
                 if (priceEl) priceEl.innerText = 'Enterprise';
                 if (strikeEl) strikeEl.classList.add('hidden');
-                if (noteEl) noteEl.innerText = 'Custom pricing for 8+ parallel lines.';
+                if (noteEl) noteEl.innerText = 'Custom pricing for 9+ parallel lines.';
                 if (enterpriseEl) enterpriseEl.classList.remove('hidden');
                 if (cta) cta.innerText = 'Contact Sales';
                 return;
