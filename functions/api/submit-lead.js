@@ -1,6 +1,5 @@
 import { createQualifyToken, hashIdentifiers, canonicalizePhone } from "./_meta.js";
-
-const AGENTS_ENQUEUE_URL = "https://agents.muktam.online/api/v1/public/campaign/00d4affea3b04a70b792315951e00e6f85f843a577fa43349930f137aa1f2be6/leads";
+import { postToCampaign, queueLead, flushQueue, isEnqueueWindowOpen } from "./_agents-queue.js";
 
 function normalizePhoneE164(phone) {
   const digits = canonicalizePhone(phone);
@@ -26,6 +25,7 @@ export async function onRequestPost(context) {
     // Send the lead into the Muktam Agents campaign queue.
     try {
       const AGENTS_API_KEY = context.env.AGENTS_API_KEY;
+      const LEADS_QUEUE = context.env.LEADS_QUEUE;
       if (!AGENTS_API_KEY) {
         console.warn('[submit-lead] AGENTS_API_KEY not configured; skipping campaign enqueue');
       } else if (!leadPhone) {
@@ -92,28 +92,44 @@ export async function onRequestPost(context) {
         });
 
         const sourceUuid = data.event_id || data.external_id || ('lead_' + Date.now());
-        const postLead = (initialContext) => fetch(AGENTS_ENQUEUE_URL, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-API-Key': AGENTS_API_KEY,
-          },
-          body: JSON.stringify({
-            phone_number: leadPhone,
-            source_uuid: sourceUuid,
-            initial_context: initialContext,
-            language: data.language || 'hi',
-          }),
-        });
+        const basePayload = {
+          phone_number: leadPhone,
+          source_uuid: sourceUuid,
+          language: data.language || 'hi',
+        };
+        const fullPayload = { ...basePayload, initial_context: fullContext };
+        const mappedPayload = { ...basePayload, initial_context: mappedContext };
 
-        let enqueueResponse = await postLead(fullContext);
-        if (!enqueueResponse.ok) {
-          const firstErr = await enqueueResponse.text();
-          console.warn('[submit-lead] Full-context enqueue failed, retrying with mapped variables only:', enqueueResponse.status, firstErr);
-          enqueueResponse = await postLead(mappedContext);
-          if (!enqueueResponse.ok) {
-            const errText = await enqueueResponse.text();
-            console.error('[submit-lead] Campaign enqueue failed:', enqueueResponse.status, errText);
+        const windowOpen = isEnqueueWindowOpen();
+        let enqueued = false;
+
+        if (windowOpen || !LEADS_QUEUE) {
+          let result = await postToCampaign(fullPayload, AGENTS_API_KEY);
+          if (!result.ok && (result.status === 400 || result.status === 422)) {
+            console.warn('[submit-lead] Full-context enqueue failed, retrying with mapped variables only:', result.status, result.error);
+            result = await postToCampaign(mappedPayload, AGENTS_API_KEY);
+          }
+          if (result.ok) {
+            enqueued = true;
+          } else {
+            console.error('[submit-lead] Campaign enqueue failed:', result.status, result.error);
+          }
+        }
+
+        if (!enqueued) {
+          if (LEADS_QUEUE) {
+            await queueLead(LEADS_QUEUE, mappedPayload);
+            console.warn('[submit-lead] Lead queued for retry at 9am IST');
+          } else {
+            console.error('[submit-lead] LEADS_QUEUE KV binding not configured; lead could not be queued');
+          }
+        } else if (LEADS_QUEUE) {
+          const flushPromise = flushQueue(LEADS_QUEUE, AGENTS_API_KEY)
+            .catch((e) => console.error('[submit-lead] Queue flush error:', e));
+          if (typeof context.waitUntil === 'function') {
+            context.waitUntil(flushPromise);
+          } else {
+            await flushPromise;
           }
         }
       }
