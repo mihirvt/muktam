@@ -1,4 +1,11 @@
-import { createQualifyToken, hashIdentifiers } from "./_meta.js";
+import { createQualifyToken, hashIdentifiers, canonicalizePhone } from "./_meta.js";
+
+const AGENTS_ENQUEUE_URL = "https://agents.muktam.online/api/v1/public/campaign/00d4affea3b04a70b792315951e00e6f85f843a577fa43349930f137aa1f2be6/leads";
+
+function normalizePhoneE164(phone) {
+  const digits = canonicalizePhone(phone);
+  return digits ? "+" + digits : "";
+}
 
 export async function onRequestOptions(context) {
   return new Response(null, {
@@ -14,6 +21,105 @@ export async function onRequestOptions(context) {
 export async function onRequestPost(context) {
   try {
     const data = await context.request.json();
+    const leadPhone = normalizePhoneE164(data.phone);
+
+    // Send the lead into the Muktam Agents campaign queue.
+    try {
+      const AGENTS_API_KEY = context.env.AGENTS_API_KEY;
+      if (!AGENTS_API_KEY) {
+        console.warn('[submit-lead] AGENTS_API_KEY not configured; skipping campaign enqueue');
+      } else if (!leadPhone) {
+        console.warn('[submit-lead] No phone number on lead; skipping campaign enqueue');
+      } else {
+        const enquirySummary = [
+          data.source ? `source: ${data.source}` : 'source: website_lead_form',
+          data.company ? `company: ${data.company}` : null,
+          data.website ? `website: ${data.website}` : null,
+          data.category ? `category: ${data.category}` : null,
+          data.volume ? `daily_volume: ${data.volume}` : null,
+          data.email ? `email: ${data.email}` : null,
+          data.utm_source ? `utm_source: ${data.utm_source}` : null,
+          data.utm_medium ? `utm_medium: ${data.utm_medium}` : null,
+          data.utm_campaign ? `utm_campaign: ${data.utm_campaign}` : null,
+          data.page_url ? `page_url: ${data.page_url}` : null,
+        ].filter(Boolean).join(' | ');
+
+        const mappedContext = {
+          lead_name: data.name || '',
+          enquiry_source: enquirySummary,
+          call_stage: 'new_lead',
+          previous_call_summary: 'No previous call.',
+        };
+
+        const fullContext = {
+          customer_name: data.name || '',
+          customer_email: data.email || '',
+          customer_phone: leadPhone,
+          company_name: data.company || '',
+          company_website: data.website || '',
+          company_category: data.category || '',
+          estimated_call_volume: data.volume || '',
+          source: data.source || 'website_lead_form',
+          name: data.name || '',
+          email: data.email || '',
+          phone: leadPhone,
+          company: data.company || '',
+          website: data.website || '',
+          category: data.category || '',
+          volume: data.volume || '',
+          page_url: data.page_url || '',
+          page_path: data.page_path || '',
+          page_title: data.page_title || '',
+          referrer: data.referrer || '',
+          submitted_at: data.submitted_at || '',
+          event_id: data.event_id || '',
+          external_id: data.external_id || '',
+          utm_source: data.utm_source || '',
+          utm_medium: data.utm_medium || '',
+          utm_campaign: data.utm_campaign || '',
+          utm_term: data.utm_term || '',
+          utm_content: data.utm_content || '',
+          utm_id: data.utm_id || '',
+          gclid: data.gclid || '',
+          fbclid: data.fbclid || '',
+          li_fat_id: data.li_fat_id || '',
+          msclkid: data.msclkid || '',
+          ...mappedContext,
+        };
+        Object.entries(data).forEach(([key, value]) => {
+          if (value === null || value === undefined || typeof value === 'object') return;
+          if (!(key in fullContext)) fullContext[key] = value;
+        });
+
+        const sourceUuid = data.event_id || data.external_id || ('lead_' + Date.now());
+        const postLead = (initialContext) => fetch(AGENTS_ENQUEUE_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-API-Key': AGENTS_API_KEY,
+          },
+          body: JSON.stringify({
+            phone_number: leadPhone,
+            source_uuid: sourceUuid,
+            initial_context: initialContext,
+            language: data.language || 'hi',
+          }),
+        });
+
+        let enqueueResponse = await postLead(fullContext);
+        if (!enqueueResponse.ok) {
+          const firstErr = await enqueueResponse.text();
+          console.warn('[submit-lead] Full-context enqueue failed, retrying with mapped variables only:', enqueueResponse.status, firstErr);
+          enqueueResponse = await postLead(mappedContext);
+          if (!enqueueResponse.ok) {
+            const errText = await enqueueResponse.text();
+            console.error('[submit-lead] Campaign enqueue failed:', enqueueResponse.status, errText);
+          }
+        }
+      }
+    } catch (enqueueError) {
+      console.error('[submit-lead] Campaign enqueue error:', enqueueError);
+    }
 
     // Attempt to pull key from Cloudflare Env
     const BREVO_API_KEY = context.env.BREVO_API_KEY;
@@ -77,7 +183,7 @@ export async function onRequestPost(context) {
             <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
                 <tr><td style="padding: 8px; border-bottom: 1px solid #ddd; width: 150px;"><strong>Name:</strong></td><td style="padding: 8px; border-bottom: 1px solid #ddd;">${data.name || 'N/A'}</td></tr>
                 <tr><td style="padding: 8px; border-bottom: 1px solid #ddd;"><strong>Email:</strong></td><td style="padding: 8px; border-bottom: 1px solid #ddd;">${data.email || 'N/A'}</td></tr>
-                <tr><td style="padding: 8px; border-bottom: 1px solid #ddd;"><strong>Phone:</strong></td><td style="padding: 8px; border-bottom: 1px solid #ddd;">${data.phone || 'N/A'}</td></tr>
+                <tr><td style="padding: 8px; border-bottom: 1px solid #ddd;"><strong>Phone:</strong></td><td style="padding: 8px; border-bottom: 1px solid #ddd;">${leadPhone || 'N/A'}</td></tr>
                 <tr><td style="padding: 8px; border-bottom: 1px solid #ddd;"><strong>Company:</strong></td><td style="padding: 8px; border-bottom: 1px solid #ddd;">${data.company || 'N/A'}</td></tr>
                 <tr><td style="padding: 8px; border-bottom: 1px solid #ddd;"><strong>Website:</strong></td><td style="padding: 8px; border-bottom: 1px solid #ddd;">${data.website || 'N/A'}</td></tr>
                 <tr><td style="padding: 8px; border-bottom: 1px solid #ddd;"><strong>Category:</strong></td><td style="padding: 8px; border-bottom: 1px solid #ddd;">${data.category || 'N/A'}</td></tr>

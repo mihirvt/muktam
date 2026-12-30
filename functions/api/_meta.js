@@ -29,8 +29,9 @@ export function canonicalizePhone(phone) {
   let digits = (phone || "").replace(/\D/g, "");
   if (!digits) return "";
   if (digits.startsWith("00")) digits = digits.slice(2);
+  digits = digits.replace(/^0+/, "");
   if (digits.length === 10) return "91" + digits;
-  if (digits.length === 11 && digits.startsWith("0")) return "91" + digits.slice(1);
+  if (digits.length === 13 && digits.startsWith("910")) return "91" + digits.slice(3);
   return digits;
 }
 
